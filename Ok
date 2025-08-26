@@ -1,0 +1,210 @@
+# joylife_mobile.py
+# Lance une version Web (HTML/CSS/JS) du jeu dans Safari
+# Compatible Pyto / iSH / Carnets (pas besoin de 'ui')
+
+import os, webbrowser, pathlib, textwrap
+
+HTML = r"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Joy Life — jeu de cartes</title>
+<style>
+  :root {
+    --bg:#0f172a; --panel:#111827; --card:#1f2937; --accent:#38bdf8; --text:#e5e7eb; --muted:#94a3b8;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0; font-family: system-ui, -apple-system, Segoe UI, Roboto, Ubuntu, Cantarell, Arial;
+    color:var(--text); background:linear-gradient(180deg,#0b1024,#0f172a);
+    display:flex; align-items:center; justify-content:center; padding:16px;
+  }
+  .app{width:min(980px,100%);}
+  header{display:flex; align-items:center; justify-content:space-between; gap:12px; margin-bottom:12px}
+  .logo{font-weight:800; letter-spacing:.5px}
+  .badge{font-size:.75rem; padding:.25rem .5rem; border:1px solid #334155; border-radius:999px; color:var(--muted)}
+  .panel{background:rgba(17,24,39,.7); border:1px solid rgba(148,163,184,.15); backdrop-filter: blur(6px); border-radius:16px; padding:16px}
+  .grid{display:grid; gap:12px}
+  @media (min-width:720px){ .grid{grid-template-columns: 3fr 2fr} }
+  .row{display:flex; gap:10px; align-items:center}
+  .btn{appearance:none; border:1px solid #334155; background:#0ea5e9; color:#001019; font-weight:700; padding:.65rem 1rem; border-radius:12px; cursor:pointer}
+  .btn.secondary{background:#1f2937; color:var(--text); border-color:#475569}
+  .btn:disabled{opacity:.5; cursor:not-allowed}
+  .field{display:grid; gap:4px}
+  input{background:#0b1220; border:1px solid #334155; color:var(--text); padding:.6rem .8rem; border-radius:10px; outline: none}
+  label{font-size:.85rem; color:var(--muted)}
+  .scores{display:grid; grid-template-columns:1fr 1fr; gap:10px}
+  .score{background:#0b1220; border:1px solid #334155; border-radius:12px; padding:12px}
+  .score h3{margin:0 0 6px 0}
+  .turn{color:#38bdf8}
+  .cards{display:grid; grid-template-columns:repeat(auto-fill, minmax(140px, 1fr)); gap:10px}
+  .card{background:var(--card); border:1px solid #334155; border-radius:14px; padding:10px; position:relative}
+  .card h4{margin:0 0 6px 0; font-size:1rem}
+  .tag{font-size:.7rem; color:#0ea5e9; border:1px solid #1e293b; background:#0b1220; padding:.15rem .35rem; border-radius:6px}
+  .pts{position:absolute; right:10px; top:10px; background:#0ea5e9; color:#002233; font-weight:800; border-radius:999px; padding:.2rem .45rem}
+  .log{max-height:240px; overflow:auto; font-size:.9rem; white-space:pre-wrap}
+  .hidden{display:none !important}
+  footer{margin-top:10px; text-align:center; color:#90a4b7; font-size:.8rem}
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="logo">🎴 Joy Life</div>
+    <div class="badge">Prototype web</div>
+  </header>
+
+  <section id="start" class="panel grid">
+    <div>
+      <h2 style="margin-top:0">Démarrer une nouvelle partie</h2>
+      <div class="field" style="margin-bottom:8px"><label>Nom du joueur 1</label><input id="p1" placeholder="Alice" value="Alice"/></div>
+      <div class="field" style="margin-bottom:8px"><label>Nom du joueur 2</label><input id="p2" placeholder="Bob" value="Bob"/></div>
+      <button class="btn" id="startBtn">Commencer la partie</button>
+    </div>
+    <div class="panel" style="background:rgba(2,6,23,.35)">
+      <h3 style="margin-top:0">Règles rapides</h3>
+      <ul>
+        <li>Chaque joueur pioche 1 carte à son tour puis en joue 1.</li>
+        <li>Les cartes modifient les <b>points de joie</b> ou sabotent l’adversaire.</li>
+        <li>Quand le paquet est vide, le joueur avec le plus de joie gagne.</li>
+      </ul>
+    </div>
+  </section>
+
+  <section id="board" class="panel grid hidden">
+    <div class="col">
+      <div class="scores">
+        <div class="score"><h3 id="s1">Joueur 1</h3><div>Joie : <b id="j1">0</b></div></div>
+        <div class="score"><h3 id="s2">Joueur 2</h3><div>Joie : <b id="j2">0</b></div></div>
+      </div>
+      <p id="turn" class="turn" style="margin:.8rem 0 0 0"></p>
+      <div class="row">
+        <button class="btn" id="drawBtn">Piocher</button>
+        <button class="btn secondary" id="endBtn">Finir le tour</button>
+      </div>
+
+      <h3>Votre main</h3>
+      <div id="hand" class="cards"></div>
+    </div>
+
+    <div class="col">
+      <h3>Journal</h3>
+      <div id="log" class="log panel"></div>
+    </div>
+  </section>
+
+  <footer>© Joy Life – contenu original, un seul fichier</footer>
+</div>
+
+<script>
+const CATEGORIES = { PRO:"Pro", SOCIAL:"Social", SANTE:"Santé", LOISIR:"Loisir", COUP_BAS:"Coup bas" };
+const DECK_DATA = [
+  {n:"Promotion", c:CATEGORIES.PRO, p:+3, t:"self", d:"+3 joie (pro)"},
+  {n:"Burn-out", c:CATEGORIES.SANTE, p:-3, t:"self", d:"-3 joie (santé)"},
+  {n:"Vacances zen", c:CATEGORIES.LOISIR, p:+2, t:"self", d:"+2 (loisir)"},
+  {n:"Impôts surprises", c:CATEGORIES.PRO, p:-2, t:"self", d:"-2 (pro)"},
+  {n:"Soirée amis", c:CATEGORIES.SOCIAL, p:+2, t:"self", d:"+2 (social)"},
+  {n:"Conflit au boulot", c:CATEGORIES.PRO, p:-1, t:"self", d:"-1 (pro)"},
+  {n:"Coup de pouce", c:CATEGORIES.SOCIAL, p:+1, t:"self", d:"+1 (social)"},
+  {n:"Rhume tenace", c:CATEGORIES.SANTE, p:-1, t:"self", d:"-1 (santé)"},
+  {n:"Coup bas : Rumeur", c:CATEGORIES.COUP_BAS, p:-2, t:"opponent", d:"-2 à l'adversaire"},
+  {n:"Coup bas : Amende", c:CATEGORIES.COUP_BAS, p:-2, t:"opponent", d:"-2 à l'adversaire"},
+  {n:"Coach bien-être", c:CATEGORIES.SANTE, p:+2, t:"self", d:"+2 (santé)"},
+  {n:"Week-end nature", c:CATEGORIES.LOISIR, p:+1, t:"self", d:"+1 (loisir)"},
+  {n:"Heures sup'", c:CATEGORIES.PRO, p:-1, t:"self", d:"-1 (pro)"},
+  {n:"Coup bas : Trolls", c:CATEGORIES.COUP_BAS, p:-3, t:"opponent", d:"-3 à l’adversaire"},
+  {n:"Déménagement", c:CATEGORIES.SOCIAL, p:-1, t:"self", d:"-1 (social)"},
+];
+
+const rand = (a,b)=>Math.floor(Math.random()*(b-a+1))+a;
+function shuffle(arr){ for(let i=arr.length-1;i>0;i--){ const j=rand(0,i); [arr[i],arr[j]]=[arr[j]]; } return arr; } // fix shuffle
+
+class Player{ constructor(name){ this.name=name; this.joy=0; this.hand=[]; } }
+class Game{
+  constructor(p1,p2){
+    this.players=[new Player(p1), new Player(p2)];
+    this.turn=0;
+    this.deck=DECK_DATA.slice().sort(()=>Math.random()-0.5);
+    for(let i=0;i<4;i++){ this.players.forEach(p=>{ if(this.deck.length) p.hand.push(this.deck.pop()); }); }
+  }
+  current(){ return this.players[this.turn]; }
+  opponent(){ return this.players[(this.turn+1)%2]; }
+}
+const $ = s=>document.querySelector(s);
+const handEl = $("#hand"), logEl=$("#log"), s1=$("#s1"), s2=$("#s2"), j1=$("#j1"), j2=$("#j2"), turnEl=$("#turn");
+let G=null;
+
+function render(){
+  s1.textContent=G.players[0].name; s2.textContent=G.players[1].name;
+  j1.textContent=G.players[0].joy;  j2.textContent=G.players[1].joy;
+  turnEl.textContent="Au tour de "+G.current().name+" • cartes restantes : "+G.deck.length;
+  handEl.innerHTML="";
+  G.current().hand.forEach((card, idx)=>{
+    const el=document.createElement('div'); el.className="card";
+    el.innerHTML = `<span class="pts">${card.p>0?"+":""}${card.p}</span>
+      <h4>${card.n}</h4>
+      <div class="row" style="justify-content:space-between">
+        <span class="tag">${card.c}</span>
+        <button class="btn" style="padding:.35rem .6rem" data-idx="${idx}">Jouer</button>
+      </div>
+      <div style="font-size:.85rem;color:#94a3b8;margin-top:.5rem">${card.d}</div>`;
+    handEl.appendChild(el);
+  });
+}
+function log(t){ logEl.textContent = `• ${t}\n` + logEl.textContent; }
+function draw(){
+  if(G.deck.length){
+    const c=G.deck.pop(); G.current().hand.push(c); log(`${G.current().name} pioche « ${c.n} »`);
+  } else { endGame(); return; }
+  render();
+}
+function play(idx){
+  const p=G.current(); const card=p.hand.splice(idx,1)[0];
+  if(card.t==="self"){ p.joy += card.p; log(`${p.name} joue « ${card.n} » → ${card.p>0?"+":""}${card.p} joie`); }
+  else { G.opponent().joy += card.p; log(`${p.name} joue « ${card.n} » sur ${G.opponent().name} → ${card.p}`); }
+  render();
+}
+function endTurn(){
+  if(!G.deck.length && G.current().hand.length===0){ endGame(); return; }
+  G.turn=(G.turn+1)%2; render();
+}
+function endGame(){
+  const [a,b]=G.players; let msg=`Fin – ${a.name}: ${a.joy} • ${b.name}: ${b.joy}. `;
+  msg += (a.joy===b.joy) ? "Égalité !" : (a.joy>b.joy? `${a.name} gagne !`:`${b.name} gagne !`);
+  alert(msg);
+}
+document.body.addEventListener('click', (e)=>{
+  const btn=e.target.closest('button'); if(!btn) return;
+  if(btn.id==="startBtn"){
+    const n1=document.getElementById('p1').value.trim()||"Joueur 1";
+    const n2=document.getElementById('p2').value.trim()||"Joueur 2";
+    G=new Game(n1,n2); document.getElementById('start').classList.add('hidden');
+    document.getElementById('board').classList.remove('hidden'); render(); return;
+  }
+  if(btn.id==="drawBtn"){ draw(); return; }
+  if(btn.id==="endBtn"){ endTurn(); return; }
+  if(btn.dataset.idx){ play(parseInt(btn.dataset.idx,10)); return; }
+});
+</script>
+</body>
+</html>
+"""
+
+def main():
+    # Écrit le fichier HTML à côté du script
+    here = pathlib.Path(__file__).resolve().parent
+    out = here / "joylife_game.html"
+    out.write_text(HTML, encoding="utf-8")
+    url = out.as_uri()
+    print("Fichier créé :", out)
+    print("Ouvrir dans le navigateur :", url)
+    try:
+        webbrowser.open(url)
+    except Exception as e:
+        print("Impossible d’ouvrir automatiquement :", e)
+        print("Ouvre le fichier manuellement depuis ton app Python (partager → Ouvrir dans Safari).")
+
+if __name__ == "__main__":
+    main()
